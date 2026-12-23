@@ -1,0 +1,1393 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Virtual Room Studio - A-Frame</title>
+  <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+  <style>
+    /* ---------- Page shell ---------- */
+    html, body { height: 100%; margin: 0; overflow: hidden; background: #0e1220; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    a-scene { position: fixed; inset: 0; width: 100%; height: 100%; }
+    /* The 3D canvas owns its touches, so a drag never scrolls or pulls to refresh. */
+    a-scene canvas { touch-action: none; }
+
+    /* ---------- Control panel ----------
+       Mobile first: a bottom sheet that scrolls inside itself, so the page
+       never grows wider or taller than the phone screen. */
+    #panel {
+      position: fixed; z-index: 9999; left: 0; right: 0; bottom: 0;
+      box-sizing: border-box; width: 100%; max-height: 52vh;
+      display: flex; flex-direction: column;
+      color: #eef2f6; background: rgba(19, 30, 42, 0.94);
+      border-top: 1px solid rgba(255,255,255,0.12);
+      border-radius: 14px 14px 0 0;
+      padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
+      box-shadow: 0 -6px 24px rgba(0,0,0,0.45);
+    }
+    #panel .bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    #panel h1 { font-size: 15px; margin: 0 4px 0 2px; font-weight: 600; letter-spacing: 0.2px; }
+    #status { font-size: 11px; color: #9fb3c8; flex: 1 1 80px; min-width: 60px; }
+    button {
+      font: inherit; font-size: 12px; padding: 8px 10px; min-height: 34px;
+      color: #eef2f6; background: #24384d; border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 8px; cursor: pointer; touch-action: manipulation;
+    }
+    button:active { background: #2f4a66; }
+    button[aria-pressed="true"] { background: #d97757; border-color: #f0a184; color: #1a1006; font-weight: 600; }
+    #enter { background: #2f7d5f; border-color: #45a37f; }
+    #exit  { background: #7d3f3f; border-color: #a85a5a; }
+    #design { overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+    .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 7px 0 0; }
+    .row > .label {
+      font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px;
+      color: #8fa3b8; flex: 0 0 46px;
+    }
+    .chip { padding: 6px 9px; min-height: 30px; font-size: 11.5px; }
+    .swatch {
+      width: 28px; height: 28px; min-height: 28px; padding: 0; border-radius: 50%;
+      border: 2px solid rgba(255,255,255,0.25);
+    }
+    /* Eight colours do not fit beside a label, so the label takes its own line. */
+    #pieceColorRow .label { flex: 0 0 100%; }
+    .swatch[aria-pressed="true"] { border-color: #ffd166; box-shadow: 0 0 0 2px rgba(255,209,102,0.35); }
+    #selectionCard { display: none; border-top: 1px dashed rgba(255,255,255,0.15); margin-top: 8px; padding-top: 2px; }
+    #selectionCard.on { display: block; }
+    #selectedName { font-size: 12px; font-weight: 600; color: #ffd166; }
+    .hint { font-size: 10.5px; color: #8fa3b8; margin: 6px 0 0; line-height: 1.35; }
+
+    /* ---------- Desktop: dock the panel to the left as a sidebar ---------- */
+    @media (min-width: 720px) {
+      #panel {
+        top: 12px; left: 12px; right: auto; bottom: auto; width: 300px;
+        max-height: calc(100vh - 24px); border-radius: 12px;
+        border: 1px solid rgba(255,255,255,0.12);
+        padding: 10px 12px 12px;
+      }
+      #panel .bar { gap: 8px; }
+      #status { flex-basis: 100%; order: 3; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ============================================================
+     DESIGN BUTTONS  (part 4 of the five parts in the written submission)
+     Every control the room needs lives in this panel.
+     ============================================================ -->
+<div id="panel">
+  <div class="bar">
+    <h1>Room Studio</h1>
+    <span id="status">Normal view</span>
+    <!-- VR CONTROLS (part 5) -->
+    <button id="enter">Enter VR</button>
+    <button id="reset" hidden>Recenter</button>
+    <button id="exit" hidden>Exit VR</button>
+  </div>
+
+  <div id="design">
+    <div class="row" id="furnitureRow"><span class="label">Furniture</span></div>
+    <div class="row" id="lightingRow"><span class="label">Light</span></div>
+
+    <div id="selectionCard">
+      <div class="row"><span id="selectedName">Chair</span></div>
+      <div class="row" id="pieceColorRow"><span class="label">Colour</span></div>
+      <div class="row" id="pieceFinishRow"><span class="label">Finish</span></div>
+      <div class="row">
+        <span class="label">Turn</span>
+        <button class="chip" id="rotateLeft">&larr; 15&deg;</button>
+        <button class="chip" id="rotateRight">15&deg; &rarr;</button>
+        <button class="chip" id="removePiece">Remove</button>
+      </div>
+      <p class="hint">Drag the piece to move it. Tap the floor to send it there. Drag empty room to look around.</p>
+    </div>
+
+    <div class="row" id="wallRow"><span class="label">Walls</span></div>
+    <div class="row" id="floorRow"><span class="label">Floor</span></div>
+    <div class="row">
+      <span class="label">Design</span>
+      <button class="chip" id="saveBtn">Save design</button>
+      <button class="chip" id="resetRoomBtn">Reset room</button>
+    </div>
+  </div>
+</div>
+
+<a-scene vr-mode-ui="enabled: false" background="color: #B9B3A9">
+  <!-- ============================================================
+       ROOM SHELL - floor, four walls, ceiling and skirting.
+       A closed box, so nothing outside the room shows through.
+       ============================================================ -->
+  <a-box id="floor" position="0 -0.05 -2" width="5" height="0.1" depth="4"
+         material="shader: standard; color: #C8A97E; roughness: 0.75; metalness: 0"></a-box>
+  <!-- BACK WALL (part 2 of the five parts in the written submission) -->
+  <a-box id="backWall" position="0 1.5 -4" width="5" height="3" depth="0.1"
+         material="shader: standard; color: #EDE6DA; roughness: 0.95; metalness: 0"></a-box>
+  <a-box id="leftWall" position="-2.5 1.5 -2" width="0.1" height="3" depth="4"
+         material="shader: standard; color: #EDE6DA; roughness: 0.95; metalness: 0"></a-box>
+  <a-box id="rightWall" position="2.5 1.5 -2" width="0.1" height="3" depth="4"
+         material="shader: standard; color: #EDE6DA; roughness: 0.95; metalness: 0"></a-box>
+  <a-box id="ceiling" position="0 3.05 -2" width="5" height="0.1" depth="4"
+         material="shader: standard; color: #EDE6DA; roughness: 0.95; metalness: 0"></a-box>
+
+  <!-- Skirting board: the small trim that makes a room read as built -->
+  <a-box position="0 0.07 -3.94" width="5" height="0.14" depth="0.05" material="color: #F7F3EC; roughness: 0.6"></a-box>
+  <a-box position="-2.44 0.07 -2" width="0.05" height="0.14" depth="4" material="color: #F7F3EC; roughness: 0.6"></a-box>
+  <a-box position="2.44 0.07 -2" width="0.05" height="0.14" depth="4" material="color: #F7F3EC; roughness: 0.6"></a-box>
+
+  <!-- ============================================================
+       WINDOW - a bright pane, its frame, a sill, sheer curtains and
+       a warm patch of daylight laid across the floor.
+       ============================================================ -->
+  <a-entity id="window">
+    <a-plane class="windowGlass" position="-0.9 1.85 -3.935" width="1.5" height="1.4"
+             material="shader: flat; color: #FFF6E4"></a-plane>
+    <a-box position="-0.9 2.58 -3.95" width="1.62" height="0.06" depth="0.09" material="color: #F7F3EC; roughness: 0.6"></a-box>
+    <a-box position="-0.9 1.12 -3.95" width="1.62" height="0.06" depth="0.09" material="color: #F7F3EC; roughness: 0.6"></a-box>
+    <a-box position="-1.68 1.85 -3.95" width="0.06" height="1.5" depth="0.09" material="color: #F7F3EC; roughness: 0.6"></a-box>
+    <a-box position="-0.12 1.85 -3.95" width="0.06" height="1.5" depth="0.09" material="color: #F7F3EC; roughness: 0.6"></a-box>
+    <a-box position="-0.9 1.85 -3.95" width="0.04" height="1.4" depth="0.07" material="color: #F7F3EC; roughness: 0.6"></a-box>
+    <a-box position="-0.9 1.85 -3.95" width="1.5" height="0.04" depth="0.07" material="color: #F7F3EC; roughness: 0.6"></a-box>
+    <a-box position="-0.9 1.06 -3.9" width="1.74" height="0.06" depth="0.16" material="color: #F7F3EC; roughness: 0.6"></a-box>
+    <a-cylinder position="-0.9 2.72 -3.86" rotation="0 0 90" radius="0.018" height="2.2"
+                material="color: #C9A227; roughness: 0.4; metalness: 0.6"></a-cylinder>
+    <a-plane class="curtain" position="-1.7 1.4 -3.78" width="0.5" height="2.56" rotation="0 10 0"
+             material="shader: standard; color: #FDF8EE; roughness: 1; transparent: true; opacity: 0.8; side: double"></a-plane>
+    <a-plane class="curtain" position="-0.1 1.4 -3.78" width="0.5" height="2.56" rotation="0 -10 0"
+             material="shader: standard; color: #FDF8EE; roughness: 1; transparent: true; opacity: 0.8; side: double"></a-plane>
+    <a-plane class="sunPatch" position="-0.6 0.035 -1.7" rotation="-90 0 20" width="2.1" height="1.9"
+             material="shader: flat; color: #FFFFFF; transparent: true; opacity: 0.55; blending: additive"></a-plane>
+  </a-entity>
+
+  <!-- ============================================================
+       DECOR - wall moulding, framed prints, a mirror, and a
+       sideboard carrying a vase, a bowl, books and a candle.
+       These belong to the room, so they do not move.
+       ============================================================ -->
+  <a-entity id="art">
+    <a-box position="1.6 1.48 -3.945" width="1.5" height="0.03" depth="0.02" material="color: #F7F3EC; roughness: 0.7"></a-box>
+    <a-box position="1.6 2.32 -3.945" width="1.5" height="0.03" depth="0.02" material="color: #F7F3EC; roughness: 0.7"></a-box>
+    <a-box position="0.86 1.9 -3.945" width="0.03" height="0.87" depth="0.02" material="color: #F7F3EC; roughness: 0.7"></a-box>
+    <a-box position="2.34 1.9 -3.945" width="0.03" height="0.87" depth="0.02" material="color: #F7F3EC; roughness: 0.7"></a-box>
+    <a-box position="1.22 2.05 -3.93" width="0.46" height="0.6" depth="0.035" material="color: #F7F3EC; roughness: 0.7"></a-box>
+    <a-plane position="1.22 2.05 -3.905" width="0.36" height="0.5" material="shader: flat; color: #B4553C"></a-plane>
+    <a-box position="1.94 2.0 -3.93" width="0.36" height="0.48" depth="0.035" material="color: #F7F3EC; roughness: 0.7"></a-box>
+    <a-plane position="1.94 2.0 -3.905" width="0.27" height="0.39" material="shader: flat; color: #6E7F63"></a-plane>
+  </a-entity>
+
+  <a-entity id="sideboard">
+    <a-box position="1.6 0.36 -3.78" width="1.2" height="0.6" depth="0.4" material="color: #A87B4E; roughness: 0.55"></a-box>
+    <a-box position="1.6 0.66 -3.78" width="1.24" height="0.03" depth="0.44" material="color: #8B6444; roughness: 0.5"></a-box>
+    <a-box position="1.6 0.06 -3.78" width="1.14" height="0.12" depth="0.34" material="color: #6B4A32; roughness: 0.8"></a-box>
+    <a-box position="1.31 0.36 -3.57" width="0.02" height="0.5" depth="0.02" material="color: #6B4A32; roughness: 0.8"></a-box>
+    <a-box position="1.89 0.36 -3.57" width="0.02" height="0.5" depth="0.02" material="color: #6B4A32; roughness: 0.8"></a-box>
+    <a-cylinder position="1.35 0.38 -3.58" radius="0.012" height="0.06" material="color: #C9A227; metalness: 0.8; roughness: 0.3"></a-cylinder>
+    <a-cylinder position="1.85 0.38 -3.58" radius="0.012" height="0.06" material="color: #C9A227; metalness: 0.8; roughness: 0.3"></a-cylinder>
+    <a-cone position="1.28 0.79 -3.78" radius-bottom="0.09" radius-top="0.11" height="0.2" material="color: #EDE6DA; roughness: 0.35"></a-cone>
+    <a-cone position="1.28 0.94 -3.78" radius-bottom="0.11" radius-top="0.05" height="0.12" material="color: #EDE6DA; roughness: 0.35"></a-cone>
+    <a-cone position="1.78 0.73 -3.74" radius-bottom="0.1" radius-top="0.13" height="0.08" material="color: #B4553C; roughness: 0.5"></a-cone>
+    <a-box position="1.6 0.7 -3.74" width="0.24" height="0.03" depth="0.17" material="color: #2F4156; roughness: 0.9"></a-box>
+    <a-box position="1.6 0.73 -3.74" width="0.22" height="0.03" depth="0.15" rotation="0 6 0" material="color: #C08A6E; roughness: 0.9"></a-box>
+    <a-cylinder position="2.05 0.74 -3.72" radius="0.035" height="0.14" material="color: #EDE6DA; roughness: 0.4"></a-cylinder>
+  </a-entity>
+
+  <a-entity id="pendant">
+    <a-cylinder position="-0.05 2.78 -2.05" radius="0.008" height="0.44" material="color: #3A3A3A; roughness: 0.8"></a-cylinder>
+    <a-cone class="pendantShade" position="-0.05 2.46 -2.05" radius-bottom="0.22" radius-top="0.07" height="0.2"
+            material="color: #B4553C; roughness: 0.45; emissive: #FFD9A0; emissiveIntensity: 0.05"></a-cone>
+    <a-circle class="pendantGlow" position="-0.05 2.37 -2.05" rotation="90 0 0" radius="0.07"
+              material="shader: flat; color: #FFF1D8"></a-circle>
+  </a-entity>
+
+  <!-- ============================================================
+       FURNITURE - each piece is one entity, so it can be selected,
+       dragged, turned, recoloured, re-finished, added and removed.
+       The class "paint" marks the parts that take the piece colour;
+       "fabric" and "wood" pick the surface texture for that part.
+       ============================================================ -->
+
+  <!-- 1. THE CHAIR (part 1) - kept from the first version, restyled -->
+  <a-entity id="chair" class="piece" data-piece="chair" position="1.4 0 -2.35" rotation="0 -22 0">
+    <a-box class="paint wood" position="0 0.42 0" width="0.72" height="0.1" depth="0.7" material="color: #B4553C; roughness: 0.75"></a-box>
+    <a-box class="paint wood" position="0 0.72 -0.3" width="0.72" height="0.58" depth="0.08" material="color: #B4553C; roughness: 0.75"></a-box>
+    <a-box class="paint fabric" position="0 0.5 0.02" width="0.62" height="0.07" depth="0.6" material="color: #B4553C; roughness: 1"></a-box>
+    <a-box class="paint wood" position="-0.29 0.2 -0.29" width="0.06" height="0.36" depth="0.06" material="color: #B4553C; roughness: 0.75"></a-box>
+    <a-box class="paint wood" position="0.29 0.2 -0.29" width="0.06" height="0.36" depth="0.06" material="color: #B4553C; roughness: 0.75"></a-box>
+    <a-box class="paint wood" position="-0.29 0.2 0.29" width="0.06" height="0.36" depth="0.06" material="color: #B4553C; roughness: 0.75"></a-box>
+    <a-box class="paint wood" position="0.29 0.2 0.29" width="0.06" height="0.36" depth="0.06" material="color: #B4553C; roughness: 0.75"></a-box>
+    <a-circle class="contactShadow" position="0 0.013 0" rotation="-90 0 0" radius="0.5"
+              material="shader: flat; color: #000000; transparent: true; opacity: 0.1"></a-circle>
+  </a-entity>
+
+  <!-- 2. SOFA - two seats, separate arms, soft cushions, a throw -->
+  <a-entity id="sofa" class="piece" data-piece="sofa" position="-0.05 0 -3.25">
+    <a-box class="paint fabric" position="0 0.33 0" width="1.96" height="0.3" depth="0.9" material="color: #8FA08C; roughness: 1"></a-box>
+    <a-box class="paint fabric" position="0 0.7 -0.37" width="1.96" height="0.58" depth="0.16" material="color: #8FA08C; roughness: 1"></a-box>
+    <a-box class="paint fabric" position="-0.94 0.5 0" width="0.14" height="0.4" depth="0.9" material="color: #8FA08C; roughness: 1"></a-box>
+    <a-box class="paint fabric" position="0.94 0.5 0" width="0.14" height="0.4" depth="0.9" material="color: #8FA08C; roughness: 1"></a-box>
+    <a-box class="paint fabric" position="-0.46 0.55 0.06" width="0.84" height="0.15" depth="0.74" material="color: #8FA08C; roughness: 1"></a-box>
+    <a-box class="paint fabric" position="0.46 0.55 0.06" width="0.84" height="0.15" depth="0.74" material="color: #8FA08C; roughness: 1"></a-box>
+    <a-box class="paint fabric" position="-0.46 0.85 -0.21" rotation="-8 0 0" width="0.82" height="0.44" depth="0.15" material="color: #8FA08C; roughness: 1"></a-box>
+    <a-box class="paint fabric" position="0.46 0.85 -0.21" rotation="-8 0 0" width="0.82" height="0.44" depth="0.15" material="color: #8FA08C; roughness: 1"></a-box>
+    <a-box position="-0.62 0.79 -0.05" rotation="0 16 4" width="0.3" height="0.28" depth="0.14" material="color: #B4553C; roughness: 1"></a-box>
+    <a-box position="-0.34 0.77 -0.01" rotation="0 -10 -3" width="0.26" height="0.24" depth="0.12" material="color: #C08A6E; roughness: 1"></a-box>
+    <a-box position="0.6 0.78 -0.05" rotation="0 -16 3" width="0.28" height="0.26" depth="0.13" material="color: #EDE6DA; roughness: 1"></a-box>
+    <a-box position="-0.95 0.71 0.06" width="0.2" height="0.03" depth="0.52" rotation="0 4 0" material="color: #C08A6E; roughness: 1"></a-box>
+    <a-box position="-1.02 0.5 0.06" width="0.03" height="0.4" depth="0.5" material="color: #C08A6E; roughness: 1"></a-box>
+    <a-cone position="-0.86 0.08 0.34" radius-bottom="0.03" radius-top="0.045" height="0.16" material="color: #6B4A32; roughness: 0.7"></a-cone>
+    <a-cone position="0.86 0.08 0.34" radius-bottom="0.03" radius-top="0.045" height="0.16" material="color: #6B4A32; roughness: 0.7"></a-cone>
+    <a-cone position="-0.86 0.08 -0.34" radius-bottom="0.03" radius-top="0.045" height="0.16" material="color: #6B4A32; roughness: 0.7"></a-cone>
+    <a-cone position="0.86 0.08 -0.34" radius-bottom="0.03" radius-top="0.045" height="0.16" material="color: #6B4A32; roughness: 0.7"></a-cone>
+    <a-circle class="contactShadow" position="0 0.013 0" rotation="-90 0 0" radius="1.02"
+              material="shader: flat; color: #000000; transparent: true; opacity: 0.09"></a-circle>
+  </a-entity>
+
+  <!-- 3. COFFEE TABLE with a chamfered top, books, a bowl and a candle -->
+  <a-entity id="table" class="piece" data-piece="table" position="-0.05 0 -2.05">
+    <a-box class="paint wood" position="0 0.45 0" width="1.1" height="0.05" depth="0.62" material="color: #A87B4E; roughness: 0.5"></a-box>
+    <a-box class="paint wood" position="0 0.41 0" width="1.06" height="0.03" depth="0.58" material="color: #8B6444; roughness: 0.55"></a-box>
+    <a-box class="paint wood" position="0 0.15 0" width="0.9" height="0.03" depth="0.44" material="color: #A87B4E; roughness: 0.6"></a-box>
+    <a-box class="paint wood" position="-0.49 0.21 -0.26" width="0.045" height="0.42" depth="0.045" material="color: #A87B4E; roughness: 0.55"></a-box>
+    <a-box class="paint wood" position="0.49 0.21 -0.26" width="0.045" height="0.42" depth="0.045" material="color: #A87B4E; roughness: 0.55"></a-box>
+    <a-box class="paint wood" position="-0.49 0.21 0.26" width="0.045" height="0.42" depth="0.045" material="color: #A87B4E; roughness: 0.55"></a-box>
+    <a-box class="paint wood" position="0.49 0.21 0.26" width="0.045" height="0.42" depth="0.045" material="color: #A87B4E; roughness: 0.55"></a-box>
+    <a-box position="-0.22 0.49 -0.05" width="0.28" height="0.035" depth="0.2" rotation="0 12 0" material="color: #2F4156; roughness: 0.85"></a-box>
+    <a-box position="-0.22 0.52 -0.05" width="0.25" height="0.03" depth="0.18" rotation="0 -6 0" material="color: #B4553C; roughness: 0.85"></a-box>
+    <a-cone position="0.28 0.5 0.02" radius-bottom="0.09" radius-top="0.12" height="0.05" material="color: #EDE6DA; roughness: 0.4"></a-cone>
+    <a-cylinder position="0.06 0.51 -0.14" radius="0.03" height="0.08" material="color: #F1E7D6; roughness: 0.5"></a-cylinder>
+    <a-circle class="contactShadow" position="0 0.013 0" rotation="-90 0 0" radius="0.68"
+              material="shader: flat; color: #000000; transparent: true; opacity: 0.1"></a-circle>
+  </a-entity>
+
+  <!-- 4. RUG - two layers: a woven ground and a lighter inner rug -->
+  <a-entity id="rug" class="piece" data-piece="rug" position="-0.05 0 -2.4">
+    <a-box class="paint fabric" position="0 0.012 0" width="2.8" height="0.024" depth="2" material="color: #8F9A8B; roughness: 1"></a-box>
+    <a-box class="fabric" position="0 0.03 0" width="2" height="0.016" depth="1.3" material="color: #D9C9B0; roughness: 1"></a-box>
+  </a-entity>
+
+  <!-- 5. FLOOR LAMP with a tapered stem and a ceramic shade -->
+  <a-entity id="lamp" class="piece" data-piece="lamp" position="2.1 0 -2.5">
+    <a-cone position="0 0.04 0" radius-bottom="0.19" radius-top="0.14" height="0.08" material="color: #C9A227; roughness: 0.3; metalness: 0.7"></a-cone>
+    <a-cone position="0 0.8 0" radius-bottom="0.035" radius-top="0.018" height="1.5" material="color: #C9A227; roughness: 0.3; metalness: 0.7"></a-cone>
+    <a-cone class="paint shade" position="0 1.66 0" radius-bottom="0.24" radius-top="0.14" height="0.34"
+            material="color: #F1E7D6; roughness: 0.4; emissive: #FFE9C4; emissiveIntensity: 0.06"></a-cone>
+    <a-circle class="contactShadow" position="0 0.013 0" rotation="-90 0 0" radius="0.26"
+              material="shader: flat; color: #000000; transparent: true; opacity: 0.12"></a-circle>
+  </a-entity>
+
+  <!-- 6. PLANT - a pot with stems and varied, drooping leaves -->
+  <a-entity id="plant" class="piece" data-piece="plant" position="-2.05 0 -3.4">
+    <a-cone class="paint" position="0 0.17 0" radius-bottom="0.14" radius-top="0.19" height="0.34" material="color: #C08A6E; roughness: 0.7"></a-cone>
+    <a-cylinder position="0 0.34 0" radius="0.17" height="0.02" material="color: #4A4034; roughness: 1"></a-cylinder>
+    <a-cylinder position="0 0.75 0" radius="0.014" height="1" material="color: #6E7F63; roughness: 0.9"></a-cylinder>
+    <a-cylinder position="-0.1 0.85 0.05" rotation="0 0 12" radius="0.012" height="0.8" material="color: #6E7F63; roughness: 0.9"></a-cylinder>
+    <a-cylinder position="0.1 0.8 -0.05" rotation="0 0 -12" radius="0.012" height="0.75" material="color: #6E7F63; roughness: 0.9"></a-cylinder>
+    <a-sphere position="0 1.24 0.04" scale="1 0.38 0.72" radius="0.25" rotation="0 0 -6" material="color: #5E7355; roughness: 1"></a-sphere>
+    <a-sphere position="-0.22 1.02 0.14" scale="0.92 0.32 0.6" radius="0.2" rotation="14 24 -26" material="color: #6E8560; roughness: 1"></a-sphere>
+    <a-sphere position="0.24 1.08 -0.06" scale="0.95 0.34 0.66" radius="0.21" rotation="-10 -28 22" material="color: #5E7355; roughness: 1"></a-sphere>
+    <a-sphere position="-0.12 1.42 -0.12" scale="0.85 0.3 0.58" radius="0.17" rotation="8 -40 -14" material="color: #6E8560; roughness: 1"></a-sphere>
+    <a-sphere position="0.06 1.56 0.08" scale="0.7 0.34 0.5" radius="0.14" rotation="-6 18 8" material="color: #5E7355; roughness: 1"></a-sphere>
+    <a-circle class="contactShadow" position="0 0.013 0" rotation="-90 0 0" radius="0.28"
+              material="shader: flat; color: #000000; transparent: true; opacity: 0.1"></a-circle>
+  </a-entity>
+
+  <!-- Ring that shows which piece is selected -->
+  <a-ring id="selectionMarker" visible="false" position="0 0.02 0" rotation="-90 0 0"
+          radius-inner="0.55" radius-outer="0.62"
+          material="shader: flat; color: #FFD166; transparent: true; opacity: 0.9"></a-ring>
+
+  <!-- ============================================================
+       LIGHTING - one rig, two moods (day and night)
+       ============================================================ -->
+  <a-entity id="lights">
+    <a-light id="ambientLight" type="ambient" color="#FFF6EC" intensity="0.26"></a-light>
+    <!-- The key light comes in through the window and is the only light
+         that casts shadows, so the room stays cheap enough for a phone. -->
+    <a-light id="keyLight" type="directional" color="#FFE9C9" intensity="0.95"
+             position="-1.6 2.9 -5.5"
+             light="type: directional; color: #FFE9C9; intensity: 0.95;
+                    castShadow: true; shadowMapWidth: 1024; shadowMapHeight: 1024;
+                    shadowBias: -0.0006; shadowCameraLeft: -6.5; shadowCameraRight: 6.5;
+                    shadowCameraTop: 6.5; shadowCameraBottom: -6.5;
+                    shadowCameraNear: 0.5; shadowCameraFar: 22"></a-light>
+    <a-light id="fillLight" type="hemisphere" color="#CFE0EE" intensity="0.10"></a-light>
+    <a-light id="lampLight" type="point" color="#FFC98A" intensity="0.2" distance="7"
+             position="2.1 1.7 -2.5"></a-light>
+  </a-entity>
+
+  <!-- CAMERA (part 3)
+       The camera sits inside a small rig. The rig holds the eye height and
+       a gentle downward tilt so the floor is in frame; look-controls and the
+       VR code drive the camera itself, so the two never fight over rotation. -->
+  <a-entity id="cameraRig" position="0 1.6 0" rotation="-8 0 0">
+    <a-camera id="view" position="0 0 0" fov="65"
+              look-controls="magicWindowTrackingEnabled: false" wasd-controls="acceleration: 18"></a-camera>
+  </a-entity>
+</a-scene>
+
+<script>
+/* ============================================================
+   VIRTUAL ROOM STUDIO - the JavaScript behind the room
+   Assignment 05 upgrade.
+
+   The five parts the written submission refers to are still here,
+   marked in the code as part 1 .. part 5:
+     part 1  the chair entity      <a-entity id="chair">
+     part 2  the back wall         <a-box id="backWall">
+     part 3  the camera            <a-camera id="view">
+     part 4  the design buttons    <div id="design">
+     part 5  the VR controls       enterVR / recenterVR / exitVR
+
+   Everything below is plain JavaScript on top of A-Frame 1.6.
+   No build step, no images, no extra libraries.
+   ============================================================ */
+'use strict';
+
+// ------------------------------------------------------------
+// 1. Shortcuts to the parts of the page we talk to
+// ------------------------------------------------------------
+const scene     = document.querySelector('a-scene');
+const view      = document.querySelector('#view');          // part 3
+const backWall  = document.querySelector('#backWall');      // part 2
+const ceiling   = document.querySelector('#ceiling');
+const floorEl   = document.querySelector('#floor');
+const leftWall  = document.querySelector('#leftWall');
+const rightWall = document.querySelector('#rightWall');
+const statusEl  = document.querySelector('#status');
+const designBox = document.querySelector('#design');        // part 4
+
+// ------------------------------------------------------------
+// 2. Settings
+// ------------------------------------------------------------
+
+// The floor is 5 x 4 units and the camera sits at the open edge,
+// so a piece may be dragged anywhere inside these limits.
+const ROOM = { minX: -2.15, maxX: 2.15, minZ: -3.55, maxZ: -0.45 };
+
+// Palette used for every piece of furniture.
+const COLOURS = [
+  { name: 'Terracotta', hex: '#B4553C' },
+  { name: 'Sage',       hex: '#8FA08C' },
+  { name: 'Oak',        hex: '#A87B4E' },
+  { name: 'Walnut',     hex: '#6B4A32' },
+  { name: 'Linen',      hex: '#EDE6DA' },
+  { name: 'Clay',       hex: '#C08A6E' },
+  { name: 'Navy',       hex: '#2F4156' },
+  { name: 'Charcoal',   hex: '#3A3A3A' }
+];
+
+// A "finish" is just a pair of material values:
+// roughness = how dull the surface is, metalness = how metallic it looks.
+const FINISHES = [
+  { name: 'Matte', roughness: 0.95, metalness: 0.0 },
+  { name: 'Satin', roughness: 0.55, metalness: 0.05 },
+  { name: 'Gloss', roughness: 0.10, metalness: 0.10 },
+  { name: 'Metal', roughness: 0.30, metalness: 0.85 }
+];
+
+const WALL_FINISHES = [
+  { name: 'Warm white', hex: '#EDE6DA' },
+  { name: 'Blue grey',  hex: '#8FA3AD' },
+  { name: 'Sage',       hex: '#C5D0C9' },
+  { name: 'Clay',       hex: '#C08A6E' },
+  { name: 'Charcoal',   hex: '#4A4A4A' }
+];
+
+const FLOOR_FINISHES = [
+  { name: 'Oak',       hex: '#C8A97E', texture: 'planks', roughness: 0.70 },
+  { name: 'Walnut',    hex: '#6B4A32', texture: 'planks', roughness: 0.60 },
+  { name: 'Terracotta', hex: '#B4533A', texture: 'tiles',  roughness: 0.55 },
+  { name: 'Concrete',  hex: '#B9B7B2', texture: 'stone',  roughness: 0.92 },
+  { name: 'Carpet',    hex: '#7C8B7A', texture: 'weave',  roughness: 1.00 }
+];
+
+// Two lighting moods. Day is a bright studio, night is a warm lamp-lit room.
+const LIGHTING = {
+  day: {
+    background: '#B9B3A9',
+    ambient:  { colour: '#FFF6EC', intensity: 0.30 },
+    key:      { colour: '#FFE9C9', intensity: 0.95 },
+    fill:     { colour: '#CFE0EE', ground: '#8C7F6E', intensity: 0.10 },
+    lamp:     { colour: '#FFC98A', intensity: 0.15 },
+    shade:    { colour: '#FFE9C4', intensity: 0.05 },
+    window:   { glass: '#FFF6E4', patch: 0.55 }
+  },
+  night: {
+    background: '#0E1220',
+    ambient:  { colour: '#41527A', intensity: 0.20 },
+    key:      { colour: '#8FA6D8', intensity: 0.10 },
+    fill:     { colour: '#2B3A5C', ground: '#241F1A', intensity: 0.16 },
+    lamp:     { colour: '#FFC178', intensity: 2.60 },
+    shade:    { colour: '#FFD9A0', intensity: 1.00 },
+    window:   { glass: '#1B2440', patch: 0.0 }
+  }
+};
+
+// One entry per piece of furniture: where it starts, what it looks like,
+// and the radius used to draw the selection ring around it.
+const PIECES = {
+  chair: { label: 'Chair', radius: 0.52, x: 1.4,   z: -2.35, rotation: -22,
+           colour: '#B4553C', finish: 'Matte', visible: true },
+  sofa:  { label: 'Sofa',  radius: 1.05, x: -0.05, z: -3.25, rotation: 0,
+           colour: '#8FA08C', finish: 'Matte', visible: true },
+  table: { label: 'Table', radius: 0.68, x: -0.05, z: -2.05, rotation: 0,
+           colour: '#A87B4E', finish: 'Satin', visible: true },
+  rug:   { label: 'Rug',   radius: 1.6,  x: -0.05, z: -2.4,  rotation: 0,
+           colour: '#8F9A8B', finish: 'Matte', visible: true },
+  lamp:  { label: 'Lamp',  radius: 0.28, x: 2.1,   z: -2.5,  rotation: 0,
+           colour: '#F1E7D6', finish: 'Matte', visible: true },
+  plant: { label: 'Plant', radius: 0.3,  x: -2.05, z: -3.4,  rotation: 0,
+           colour: '#C08A6E', finish: 'Matte', visible: true }
+};
+
+const PIECE_IDS = Object.keys(PIECES);
+const SAVE_KEY = 'vr-room-studio-design-v1';
+
+// ------------------------------------------------------------
+// 3. Small helpers
+// ------------------------------------------------------------
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+
+function copy(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+function findByName(list, name) {
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].name === name) { return list[i]; }
+  }
+  return list[0];
+}
+
+function setStatus(text) { statusEl.textContent = text; }
+
+// ------------------------------------------------------------
+// 4. Procedural textures
+//    The assignment asks for no external files, so the wood grain,
+//    tile grout, stone and carpet weave are drawn into a <canvas>
+//    at runtime and used as a THREE texture.
+// ------------------------------------------------------------
+const textureCache = {};
+let weaveTexture = null;   // fine linen weave, used as a bump map
+let grainTexture = null;   // oak grain, used as colour and bump
+
+function newCanvas(size) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  return canvas;
+}
+
+// Wood: horizontal planks with grain lines and staggered end joints.
+function drawPlanks(ctx, size) {
+  const rows = 4;
+  const h = size / rows;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  for (let r = 0; r < rows; r++) {
+    // Every plank is a slightly different tone so the floor reads as boards.
+    const tone = 252 - (r % 2) * 10;
+    ctx.fillStyle = 'rgb(' + tone + ',' + tone + ',' + tone + ')';
+    ctx.fillRect(0, r * h, size, h);
+    // grain
+    for (let g = 0; g < 22; g++) {
+      const y = r * h + Math.random() * h;
+      ctx.strokeStyle = 'rgba(70,45,20,' + (0.05 + Math.random() * 0.08).toFixed(3) + ')';
+      ctx.lineWidth = 0.8 + Math.random() * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.bezierCurveTo(size * 0.3, y + (Math.random() - 0.5) * 7,
+                        size * 0.7, y + (Math.random() - 0.5) * 7, size, y);
+      ctx.stroke();
+    }
+    // seam along the plank edge
+    ctx.fillStyle = 'rgba(40,26,12,0.55)';
+    ctx.fillRect(0, r * h, size, 3);
+    // one staggered end joint per row
+    const jointX = (r * 149 + 40) % size;
+    ctx.fillRect(jointX, r * h, 3, h);
+  }
+}
+
+// Glazed tiles: a grid with lighter grout lines.
+function drawTiles(ctx, size) {
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  const cells = 4;
+  const step = size / cells;
+  for (let x = 0; x < cells; x++) {
+    for (let y = 0; y < cells; y++) {
+      // tiny tone variation per tile
+      const tone = 248 + Math.floor(Math.random() * 7);
+      ctx.fillStyle = 'rgb(' + tone + ',' + tone + ',' + tone + ')';
+      ctx.fillRect(x * step + 3, y * step + 3, step - 6, step - 6);
+    }
+  }
+  ctx.strokeStyle = 'rgba(120,110,100,0.55)';
+  ctx.lineWidth = 5;
+  for (let i = 0; i <= cells; i++) {
+    ctx.beginPath(); ctx.moveTo(i * step, 0); ctx.lineTo(i * step, size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i * step); ctx.lineTo(size, i * step); ctx.stroke();
+  }
+}
+
+// Curtain folds: soft vertical bands of light and shade.
+function drawCurtain(ctx, size) {
+  const bands = 7;
+  for (let i = 0; i < bands; i++) {
+    const x = (i / bands) * size;
+    const grad = ctx.createLinearGradient(x, 0, x + size / bands, 0);
+    grad.addColorStop(0, '#e6dfd2');
+    grad.addColorStop(0.5, '#ffffff');
+    grad.addColorStop(1, '#ded7c9');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, 0, size / bands + 1, size);
+  }
+}
+
+// Sunlight on the floor: a blurred rectangle, so the patch has a soft edge.
+function drawSunlight(ctx, size) {
+  ctx.clearRect(0, 0, size, size);
+  ctx.filter = 'blur(' + Math.round(size / 18) + 'px)';
+  ctx.fillStyle = 'rgba(255,244,214,0.95)';
+  ctx.fillRect(size * 0.16, size * 0.1, size * 0.68, size * 0.8);
+  ctx.filter = 'none';
+}
+
+// Sky seen through the window: pale blue overhead, warm at the horizon.
+function drawSky(ctx, size) {
+  const grad = ctx.createLinearGradient(0, 0, 0, size);
+  grad.addColorStop(0, '#8FB8DE');
+  grad.addColorStop(0.45, '#CFE3EF');
+  grad.addColorStop(0.8, '#F6EEDC');
+  grad.addColorStop(1, '#FFEFC9');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+}
+
+// Linen weave: fine crossing threads, used as a bump map so fabric catches light.
+function drawWeaveFine(ctx, size) {
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+  const step = size / 64;
+  for (let i = 0; i < 64; i++) {
+    ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.35)' : 'rgba(0,0,0,0.18)';
+    ctx.fillRect(0, i * step, size, step * 0.55);
+    ctx.fillStyle = i % 2 ? 'rgba(0,0,0,0.16)' : 'rgba(255,255,255,0.3)';
+    ctx.fillRect(i * step, 0, step * 0.55, size);
+  }
+}
+
+// Oak grain: long directional lines, used as colour and as a bump map.
+function drawGrain(ctx, size) {
+  ctx.fillStyle = '#f2ece2';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 220; i++) {
+    const y = Math.random() * size;
+    ctx.strokeStyle = 'rgba(120,86,50,' + (0.04 + Math.random() * 0.12).toFixed(3) + ')';
+    ctx.lineWidth = 0.6 + Math.random() * 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(size * 0.35, y + (Math.random() - 0.5) * 9,
+                      size * 0.65, y + (Math.random() - 0.5) * 9, size, y + (Math.random() - 0.5) * 3);
+    ctx.stroke();
+  }
+}
+
+// Plaster: barely-there grain, so a painted wall does not look flat.
+function drawPlaster(ctx, size) {
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 1800; i++) {
+    const grey = 236 + Math.floor(Math.random() * 19);
+    ctx.fillStyle = 'rgba(' + grey + ',' + grey + ',' + grey + ',0.25)';
+    const r = 1 + Math.random() * 3.5;
+    ctx.beginPath();
+    ctx.arc(Math.random() * size, Math.random() * size, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// Polished concrete: soft speckle.
+function drawStone(ctx, size) {
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 2600; i++) {
+    const grey = 215 + Math.floor(Math.random() * 40);
+    ctx.fillStyle = 'rgba(' + grey + ',' + grey + ',' + grey + ',0.55)';
+    const r = 0.6 + Math.random() * 2.2;
+    ctx.beginPath();
+    ctx.arc(Math.random() * size, Math.random() * size, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// Carpet: a tight woven grid of short fibres.
+function drawWeave(ctx, size) {
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 5200; i++) {
+    const grey = 205 + Math.floor(Math.random() * 50);
+    ctx.fillStyle = 'rgba(' + grey + ',' + grey + ',' + grey + ',0.6)';
+    ctx.fillRect(Math.random() * size, Math.random() * size, 2, 1);
+  }
+}
+
+const TEXTURE_PAINTERS = {
+  curtain: drawCurtain,
+  weaveFine: drawWeaveFine,
+  grain: drawGrain,
+  sunlight: drawSunlight,
+  sky: drawSky,
+  plaster: drawPlaster,
+  planks: drawPlanks,
+  tiles: drawTiles,
+  stone: drawStone,
+  weave: drawWeave
+};
+
+function buildTexture(kind, repeatX, repeatY) {
+  const key = kind + ':' + repeatX + 'x' + repeatY;
+  if (textureCache[key]) { return textureCache[key]; }
+
+  const size = 512;
+  const canvas = newCanvas(size);
+  const ctx = canvas.getContext('2d');
+  TEXTURE_PAINTERS[kind](ctx, size);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  texture.anisotropy = 4;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  textureCache[key] = texture;
+  return texture;
+}
+
+// Put a colour map and/or a bump map on a surface.
+function setSurfaceMaps(el, map, bump, bumpScale) {
+  const mesh = el.getObject3D('mesh');
+  if (!mesh) { return; }
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  materials.forEach(function (material) {
+    material.map = map || null;
+    material.bumpMap = bump || null;
+    material.bumpScale = bumpScale || 0;
+    material.needsUpdate = true;
+  });
+}
+
+// Put a texture on a surface. The material colour tints the white canvas,
+// so one drawn texture gives every wood or paint tone we need.
+function setSurfaceTexture(el, texture) {
+  const mesh = el.getObject3D('mesh');
+  if (!mesh) { return; }
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  materials.forEach(function (material) {
+    material.map = texture;
+    material.needsUpdate = true;
+  });
+}
+
+// ------------------------------------------------------------
+// 5. The design state
+//    Everything the room can change is stored in this one object,
+//    so saving a design is just turning it into JSON.
+// ------------------------------------------------------------
+function defaultDesign() {
+  const pieces = {};
+  PIECE_IDS.forEach(function (id) {
+    const preset = PIECES[id];
+    pieces[id] = {
+      visible: preset.visible,
+      x: preset.x,
+      z: preset.z,
+      rotation: preset.rotation,
+      colour: preset.colour,
+      finish: preset.finish
+    };
+  });
+  return { pieces: pieces, wall: 0, floor: 0, lighting: 'day' };
+}
+
+let design = defaultDesign();
+let selected = null;    // id of the piece the user is working on, or null
+let vrActive = false;   // true while the stereo phone view is running
+
+// ------------------------------------------------------------
+// 6. Applying the design to the 3D scene
+// ------------------------------------------------------------
+function pieceEl(id) { return document.getElementById(id); }
+
+// Move, rotate, show or hide one piece.
+function applyPiece(id) {
+  const state = design.pieces[id];
+  const el = pieceEl(id);
+  el.setAttribute('visible', state.visible);
+  el.setAttribute('position', { x: state.x, y: 0, z: state.z });
+  el.setAttribute('rotation', { x: 0, y: state.rotation, z: 0 });
+  paintPiece(id);
+  if (id === 'lamp') { updateLampLight(); }
+}
+
+// Recolour one piece and give every one of its parts the same finish.
+function paintPiece(id) {
+  const state = design.pieces[id];
+  const finish = findByName(FINISHES, state.finish);
+  pieceEl(id).querySelectorAll('.paint').forEach(function (part) {
+    part.setAttribute('material', {
+      color: state.colour,
+      roughness: finish.roughness,
+      metalness: finish.metalness
+    });
+    // Upholstery gets a woven bump, timber gets grain, everything else stays smooth.
+    if (part.classList.contains('fabric')) {
+      setSurfaceMaps(part, null, weaveTexture, 0.012);
+    } else if (part.classList.contains('wood')) {
+      setSurfaceMaps(part, grainTexture, grainTexture, 0.004);
+    } else {
+      setSurfaceMaps(part, null, null, 0);
+    }
+  });
+}
+
+function setPieceColour(id, hex) {
+  if (!id) { return; }
+  design.pieces[id].colour = hex;
+  paintPiece(id);
+  updateSelectionCard();
+  setStatus(PIECES[id].label + ' recoloured');
+}
+
+function setPieceFinish(id, finishName) {
+  if (!id) { return; }
+  design.pieces[id].finish = finishName;
+  paintPiece(id);
+  updateSelectionCard();
+  setStatus(PIECES[id].label + ' finish: ' + finishName);
+}
+
+function movePiece(id, x, z) {
+  const state = design.pieces[id];
+  state.x = clamp(x, ROOM.minX, ROOM.maxX);
+  state.z = clamp(z, ROOM.minZ, ROOM.maxZ);
+  applyPiece(id);
+  if (selected === id) { updateMarker(); }
+}
+
+function rotatePiece(id, degrees) {
+  if (!id) { return; }
+  const state = design.pieces[id];
+  state.rotation = (state.rotation + degrees + 360) % 360;
+  applyPiece(id);
+  setStatus(PIECES[id].label + ' turned to ' + Math.round(state.rotation) + '\u00B0');
+}
+
+function togglePiece(id) {
+  const state = design.pieces[id];
+  state.visible = !state.visible;
+  applyPiece(id);
+  updateFurnitureChips();
+  if (!state.visible && selected === id) { selectPiece(null); }
+  setStatus(PIECES[id].label + (state.visible ? ' added' : ' removed'));
+}
+
+// Wall and floor finishes.
+function applyWall(index) {
+  const finish = WALL_FINISHES[index] || WALL_FINISHES[0];
+  design.wall = index;
+  // The ceiling is painted the same colour as the walls, so the room closes.
+  [backWall, leftWall, rightWall, ceiling].forEach(function (wall) {
+    wall.setAttribute('material', { color: finish.hex, roughness: 0.95, metalness: 0 });
+    setSurfaceTexture(wall, buildTexture('plaster', 1.6, 1));
+  });
+  updateSwatchStates();
+  setStatus('Walls: ' + finish.name);
+}
+
+function applyFloor(index) {
+  const finish = FLOOR_FINISHES[index] || FLOOR_FINISHES[0];
+  design.floor = index;
+  floorEl.setAttribute('material', {
+    color: finish.hex,
+    roughness: finish.roughness,
+    metalness: 0
+  });
+  setSurfaceTexture(floorEl, buildTexture(finish.texture, 2, 2));
+  updateSwatchStates();
+  setStatus('Floor: ' + finish.name);
+}
+
+// Day and night.
+function applyLighting(mode) {
+  const preset = LIGHTING[mode] || LIGHTING.day;
+  design.lighting = mode;
+  scene.setAttribute('background', 'color', preset.background);
+  document.querySelector('#ambientLight').setAttribute('light',
+    { color: preset.ambient.colour, intensity: preset.ambient.intensity });
+  document.querySelector('#keyLight').setAttribute('light',
+    { color: preset.key.colour, intensity: preset.key.intensity });
+  const fill = document.querySelector('#fillLight');
+  fill.setAttribute('light', { color: preset.fill.colour, intensity: preset.fill.intensity });
+  // The hemisphere light's ground colour is a THREE property, not an A-Frame one.
+  fill.components.light.light.groundColor.set(preset.fill.ground);
+  document.querySelector('#lampLight').setAttribute('light',
+    { color: preset.lamp.colour, intensity: preset.lamp.intensity });
+  // The window shows daylight in the day and a dark night sky after dark,
+  // and the patch of sun on the floor disappears with it.
+  const skyTexture = buildTexture('sky', 1, 1);
+  const sunTexture = buildTexture('sunlight', 1, 1);
+  const curtainTexture = buildTexture('curtain', 1, 1);
+  document.querySelectorAll('.curtain').forEach(function (curtain) {
+    setSurfaceMaps(curtain, curtainTexture, null, 0);
+  });
+  document.querySelectorAll('.sunPatch').forEach(function (patch) {
+    setSurfaceTexture(patch, sunTexture);
+  });
+  document.querySelectorAll('.windowGlass').forEach(function (glass) {
+    glass.setAttribute('material', 'color', preset.window.glass);
+    setSurfaceTexture(glass, skyTexture);
+  });
+  document.querySelectorAll('.sunPatch').forEach(function (patch) {
+    patch.setAttribute('material', 'opacity', preset.window.patch);
+  });
+  // The lamp shade glows when the lamp is the light source of the room.
+  document.querySelectorAll('.shade').forEach(function (shade) {
+    shade.setAttribute('material', {
+      emissive: preset.shade.colour,
+      emissiveIntensity: preset.shade.intensity
+    });
+  });
+  // The pendant over the table glows with the room at night.
+  document.querySelectorAll('.pendantShade').forEach(function (shade) {
+    shade.setAttribute('material', {
+      emissive: preset.shade.colour,
+      emissiveIntensity: mode === 'night' ? 0.55 : 0.04
+    });
+  });
+  updateSwatchStates();
+  setStatus(mode === 'night' ? 'Night lighting' : 'Day lighting');
+}
+
+// The point light inside the lamp has to follow the lamp when it is dragged.
+function updateLampLight() {
+  const lamp = design.pieces.lamp;
+  document.querySelector('#lampLight').setAttribute('position', { x: lamp.x, y: 1.7, z: lamp.z });
+}
+
+// The yellow ring that marks the selected piece.
+function updateMarker() {
+  const marker = document.querySelector('#selectionMarker');
+  if (!selected) {
+    marker.setAttribute('visible', false);
+    return;
+  }
+  const state = design.pieces[selected];
+  const radius = PIECES[selected].radius;
+  marker.setAttribute('visible', true);
+  marker.setAttribute('position', { x: state.x, y: 0.03, z: state.z });
+  marker.setAttribute('radius-inner', radius);
+  marker.setAttribute('radius-outer', radius + 0.07);
+}
+
+// Re-apply the whole design (used by save, load and reset).
+function applyAll() {
+  PIECE_IDS.forEach(applyPiece);
+  applyWall(design.wall);
+  applyFloor(design.floor);
+  applyLighting(design.lighting);
+  updateFurnitureChips();
+  updateSwatchStates();
+  updateSelectionCard();
+  updateMarker();
+}
+
+// ------------------------------------------------------------
+// 7. The design buttons (part 4)
+//    The buttons are generated from the settings above, so adding a
+//    new colour or finish only means adding one line to the list.
+// ------------------------------------------------------------
+function makeButton(className, text, dataset, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.textContent = text;
+  Object.keys(dataset || {}).forEach(function (key) { button.dataset[key] = dataset[key]; });
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+function makeSwatch(hex, title, dataset, onClick) {
+  const button = makeButton('swatch', '', dataset, onClick);
+  button.style.background = hex;
+  button.title = title;
+  button.setAttribute('aria-label', title);
+  return button;
+}
+
+function buildUI() {
+  // Furniture: one chip per piece, used to add or remove it.
+  const furnitureRow = document.querySelector('#furnitureRow');
+  PIECE_IDS.forEach(function (id) {
+    furnitureRow.appendChild(makeButton('chip', PIECES[id].label, { piece: id }, function () {
+      togglePiece(id);
+    }));
+  });
+
+  // Lighting: day or night.
+  const lightingRow = document.querySelector('#lightingRow');
+  [['day', 'Day'], ['night', 'Night']].forEach(function (pair) {
+    lightingRow.appendChild(makeButton('chip', pair[1], { mode: pair[0] }, function () {
+      applyLighting(pair[0]);
+    }));
+  });
+
+  // Colours for the selected piece.
+  const colourRow = document.querySelector('#pieceColorRow');
+  COLOURS.forEach(function (colour) {
+    colourRow.appendChild(makeSwatch(colour.hex, colour.name, { colour: colour.hex }, function () {
+      setPieceColour(selected, colour.hex);
+    }));
+  });
+
+  // Finishes for the selected piece.
+  const finishRow = document.querySelector('#pieceFinishRow');
+  FINISHES.forEach(function (finish) {
+    finishRow.appendChild(makeButton('chip', finish.name, { finish: finish.name }, function () {
+      setPieceFinish(selected, finish.name);
+    }));
+  });
+
+  // Wall finishes.
+  const wallRow = document.querySelector('#wallRow');
+  WALL_FINISHES.forEach(function (finish, index) {
+    wallRow.appendChild(makeSwatch(finish.hex, finish.name, { wall: String(index) }, function () {
+      applyWall(index);
+    }));
+  });
+
+  // Floor finishes.
+  const floorRow = document.querySelector('#floorRow');
+  FLOOR_FINISHES.forEach(function (finish, index) {
+    floorRow.appendChild(makeSwatch(finish.hex, finish.name, { floor: String(index) }, function () {
+      applyFloor(index);
+    }));
+  });
+
+  // Turn, remove, save and reset.
+  document.querySelector('#rotateLeft').addEventListener('click', function () { rotatePiece(selected, -15); });
+  document.querySelector('#rotateRight').addEventListener('click', function () { rotatePiece(selected, 15); });
+  document.querySelector('#removePiece').addEventListener('click', function () {
+    if (selected) { togglePiece(selected); }
+  });
+  document.querySelector('#saveBtn').addEventListener('click', saveDesign);
+  document.querySelector('#resetRoomBtn').addEventListener('click', resetRoom);
+}
+
+function updateFurnitureChips() {
+  document.querySelectorAll('#furnitureRow .chip').forEach(function (button) {
+    const id = button.dataset.piece;
+    const on = design.pieces[id].visible;
+    button.setAttribute('aria-pressed', String(on));
+    button.textContent = (on ? '\u2713 ' : '+ ') + PIECES[id].label;
+  });
+}
+
+function updateSwatchStates() {
+  document.querySelectorAll('#wallRow .swatch').forEach(function (button) {
+    button.setAttribute('aria-pressed', String(Number(button.dataset.wall) === design.wall));
+  });
+  document.querySelectorAll('#floorRow .swatch').forEach(function (button) {
+    button.setAttribute('aria-pressed', String(Number(button.dataset.floor) === design.floor));
+  });
+  document.querySelectorAll('#lightingRow .chip').forEach(function (button) {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === design.lighting));
+  });
+}
+
+function updateSelectionCard() {
+  const card = document.querySelector('#selectionCard');
+  const nameEl = document.querySelector('#selectedName');
+  card.classList.toggle('on', Boolean(selected));
+  nameEl.textContent = selected ? PIECES[selected].label : '';
+  if (!selected) { return; }
+  const state = design.pieces[selected];
+  document.querySelectorAll('#pieceColorRow .swatch').forEach(function (button) {
+    button.setAttribute('aria-pressed', String(button.dataset.colour === state.colour));
+  });
+  document.querySelectorAll('#pieceFinishRow .chip').forEach(function (button) {
+    button.setAttribute('aria-pressed', String(button.dataset.finish === state.finish));
+  });
+}
+
+// Select a piece (or clear the selection with null).
+function selectPiece(id) {
+  if (id && !design.pieces[id].visible) { id = null; }
+  selected = id;
+  updateSelectionCard();
+  updateMarker();
+  if (id) { setStatus(PIECES[id].label + ' selected - drag to move'); }
+}
+
+// ------------------------------------------------------------
+// 8. Save, load and reset
+// ------------------------------------------------------------
+function saveDesign() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(design));
+    setStatus('Design saved');
+  } catch (error) {
+    setStatus('This browser blocked saving');
+  }
+}
+
+// A saved design is checked field by field, so a half-written or older
+// save can never put the room in a broken state.
+function sanitiseDesign(saved) {
+  const clean = defaultDesign();
+  if (!saved || typeof saved !== 'object') { return null; }
+  PIECE_IDS.forEach(function (id) {
+    const piece = saved.pieces && saved.pieces[id];
+    if (!piece) { return; }
+    clean.pieces[id].visible = piece.visible !== false;
+    if (isFinite(piece.x)) { clean.pieces[id].x = clamp(piece.x, ROOM.minX, ROOM.maxX); }
+    if (isFinite(piece.z)) { clean.pieces[id].z = clamp(piece.z, ROOM.minZ, ROOM.maxZ); }
+    if (isFinite(piece.rotation)) { clean.pieces[id].rotation = piece.rotation; }
+    if (typeof piece.colour === 'string' && /^#[0-9a-fA-F]{6}$/.test(piece.colour)) {
+      clean.pieces[id].colour = piece.colour;
+    }
+    if (typeof piece.finish === 'string') { clean.pieces[id].finish = findByName(FINISHES, piece.finish).name; }
+  });
+  if (isFinite(saved.wall) && saved.wall >= 0 && saved.wall < WALL_FINISHES.length) { clean.wall = saved.wall; }
+  if (isFinite(saved.floor) && saved.floor >= 0 && saved.floor < FLOOR_FINISHES.length) { clean.floor = saved.floor; }
+  if (saved.lighting === 'day' || saved.lighting === 'night') { clean.lighting = saved.lighting; }
+  return clean;
+}
+
+function loadDesign() {
+  let raw = null;
+  try { raw = localStorage.getItem(SAVE_KEY); } catch (error) { return false; }
+  if (!raw) { return false; }
+  let saved = null;
+  try { saved = JSON.parse(raw); } catch (error) { return false; }
+  const clean = sanitiseDesign(saved);
+  if (!clean) { return false; }
+  design = clean;
+  selected = null;
+  applyAll();
+  setStatus('Saved design restored');
+  return true;
+}
+
+// Reset throws the design away and puts the room back to how it shipped.
+function resetRoom() {
+  design = defaultDesign();
+  selected = null;
+  try { localStorage.removeItem(SAVE_KEY); } catch (error) { /* ignore */ }
+  applyAll();
+  setStatus('Room reset');
+}
+
+// ------------------------------------------------------------
+// 9. Direct manipulation: tap to select, drag to move
+//    A ray is fired from the camera through the finger or mouse
+//    position. If it hits furniture we pick that piece; if it hits
+//    the floor we know where the piece should be dropped.
+// ------------------------------------------------------------
+const raycaster = new THREE.Raycaster();
+const pointerNDC = new THREE.Vector2();
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const hitPoint = new THREE.Vector3();
+
+let gesture = null;   // the touch or mouse drag in progress
+
+function pointerToNDC(event) {
+  const rect = scene.canvas.getBoundingClientRect();
+  pointerNDC.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  pointerNDC.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  return pointerNDC;
+}
+
+// Where on the floor (y = 0) does this screen point look at?
+function floorPoint(event) {
+  raycaster.setFromCamera(pointerToNDC(event), scene.camera);
+  const hit = raycaster.ray.intersectPlane(floorPlane, hitPoint);
+  return hit ? { x: hitPoint.x, z: hitPoint.z } : null;
+}
+
+// Which piece of furniture is under this screen point?
+function pickPiece(event) {
+  raycaster.setFromCamera(pointerToNDC(event), scene.camera);
+  const roots = PIECE_IDS
+    .filter(function (id) { return design.pieces[id].visible; })
+    .map(function (id) { return pieceEl(id).object3D; });
+  const hits = raycaster.intersectObjects(roots, true);
+  for (let i = 0; i < hits.length; i++) {
+    // A-Frame stores the matching element on every 3D object it creates.
+    let el = hits[i].object.el;
+    while (el && !el.dataset.piece) { el = el.parentElement; }
+    if (el) { return el.dataset.piece; }
+  }
+  return null;
+}
+
+function onPointerDown(event) {
+  if (vrActive) { return; }              // in VR the phone sensor owns the camera
+  const id = pickPiece(event);
+  const floorHit = floorPoint(event);
+  gesture = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    id: null,
+    offsetX: 0,
+    offsetZ: 0,
+    moved: false,
+    floor: floorHit
+  };
+  if (id) {
+    selectPiece(id);
+    const state = design.pieces[id];
+    if (floorHit) {
+      // Keep the grab point under the finger instead of jumping to it.
+      gesture.offsetX = state.x - floorHit.x;
+      gesture.offsetZ = state.z - floorHit.z;
+    }
+    gesture.id = id;
+    // Stop look-controls from turning the camera while the piece moves.
+    view.setAttribute('look-controls', 'enabled', false);
+    if (event.cancelable) { event.preventDefault(); }
+  }
+}
+
+function onPointerMove(event) {
+  if (!gesture || event.pointerId !== gesture.pointerId) { return; }
+  if (Math.abs(event.clientX - gesture.startX) > 6 ||
+      Math.abs(event.clientY - gesture.startY) > 6) {
+    gesture.moved = true;
+  }
+  if (!gesture.id || !gesture.moved) { return; }
+  const point = floorPoint(event);
+  if (point) {
+    movePiece(gesture.id, point.x + gesture.offsetX, point.z + gesture.offsetZ);
+    if (event.cancelable) { event.preventDefault(); }
+  }
+}
+
+function onPointerUp(event) {
+  if (!gesture || event.pointerId !== gesture.pointerId) { return; }
+  const finished = gesture;
+  gesture = null;
+
+  if (finished.id) {
+    if (!vrActive) { view.setAttribute('look-controls', 'enabled', true); }
+    if (finished.moved) { setStatus(PIECES[finished.id].label + ' moved'); }
+    return;
+  }
+
+  // A tap that did not land on a piece: either move the selected piece
+  // to that spot on the floor, or clear the selection.
+  if (finished.moved) { return; }
+  if (selected && finished.floor) {
+    movePiece(selected, finished.floor.x, finished.floor.z);
+    setStatus(PIECES[selected].label + ' moved');
+  } else if (!selected) {
+    setStatus('Tap a piece to select it');
+  } else {
+    selectPiece(null);
+    setStatus('Nothing selected');
+  }
+}
+
+function setupPointerControls() {
+  const canvas = scene.canvas;
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerUp);
+  // Touch screens: if a gesture started on furniture, keep look-controls
+  // from also seeing the touch and turning the camera.
+  canvas.addEventListener('touchstart', function (event) {
+    if (gesture && gesture.id) { event.stopPropagation(); }
+  }, true);
+}
+
+// ------------------------------------------------------------
+// 10. VR controls (part 5)
+//     Kept from the first version: the scene is drawn twice, once for
+//     each eye, and the phone's orientation sensor drives the camera.
+//     The design buttons are hidden while this runs so the view is clean.
+// ------------------------------------------------------------
+function setupVRControls() {
+  const enter = document.querySelector('#enter');
+  const exit = document.querySelector('#exit');
+  const recenter = document.querySelector('#reset');
+
+  const T = AFRAME.THREE;
+  const renderer = scene.renderer;
+  const stereo = new T.StereoCamera();
+  stereo.eyeSep = 0.064;
+  stereo.aspect = 0.5;
+
+  const originalRender = renderer.render.bind(renderer);
+  const size = new T.Vector2();
+  let saved = null;
+  let raw = null;        // latest sensor reading
+  let reference = null;  // the reading the view was centred on
+
+  const euler = new T.Euler();
+  const q = new T.Quaternion();
+  const zAxis = new T.Vector3(0, 0, 1);
+  const fix = new T.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
+  const toRad = T.MathUtils.degToRad;
+
+  // Render the same scene from two separated eye cameras.
+  renderer.render = function (world, camera) {
+    if (!vrActive || camera !== scene.camera) { return originalRender(world, camera); }
+    camera.updateMatrixWorld(true);
+    stereo.update(camera);
+    renderer.getSize(size);
+    const width = Math.floor(size.x / 2);
+    const height = size.y;
+    renderer.setScissorTest(true);
+    renderer.setViewport(0, 0, width, height);
+    renderer.setScissor(0, 0, width, height);
+    originalRender(world, stereo.cameraL);
+    renderer.setViewport(width, 0, size.x - width, height);
+    renderer.setScissor(width, 0, size.x - width, height);
+    originalRender(world, stereo.cameraR);
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, size.x, height);
+  };
+
+  function onOrientation(event) {
+    if (event.alpha == null || event.beta == null || event.gamma == null) { return; }
+    const angle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+    euler.set(toRad(event.beta), toRad(event.alpha), -toRad(event.gamma), 'YXZ');
+    raw = new T.Quaternion()
+      .setFromEuler(euler)
+      .multiply(fix)
+      .multiply(q.setFromAxisAngle(zAxis, -toRad(angle)));
+    if (!reference) {
+      reference = raw.clone();
+      setStatus('Tracking active');
+    }
+    view.object3D.quaternion.copy(saved.rotation).multiply(reference.clone().invert().multiply(raw));
+  }
+
+  enter.addEventListener('click', async function () {
+    if (!window.isSecureContext) { setStatus('Use HTTPS for sensors'); return; }
+    if (!window.DeviceOrientationEvent) { setStatus('Orientation unavailable'); return; }
+    try {
+      if (typeof DeviceOrientationEvent.requestPermission === 'function' &&
+          await DeviceOrientationEvent.requestPermission() !== 'granted') {
+        setStatus('Permission denied');
+        return;
+      }
+    } catch (error) {
+      setStatus('Sensor permission failed');
+      return;
+    }
+    selectPiece(null);
+    saved = { rotation: view.object3D.quaternion.clone() };
+    reference = null;
+    raw = null;
+    view.setAttribute('look-controls', 'enabled', false);
+    view.setAttribute('wasd-controls', 'enabled', false);
+    vrActive = true;
+    designBox.hidden = true;
+    enter.hidden = true;
+    exit.hidden = false;
+    recenter.hidden = false;
+    setStatus('Waiting for sensor data; hold phone horizontally');
+    window.addEventListener('deviceorientation', onOrientation);
+  });
+
+  // Recenter: whatever direction the phone faces now becomes "forward".
+  recenter.addEventListener('click', function () {
+    if (raw) { reference = raw.clone(); setStatus('View recentred'); }
+  });
+
+  exit.addEventListener('click', function () {
+    vrActive = false;
+    window.removeEventListener('deviceorientation', onOrientation);
+    view.object3D.quaternion.copy(saved.rotation);
+    view.setAttribute('look-controls', 'enabled', true);
+    view.setAttribute('wasd-controls', 'enabled', true);
+    designBox.hidden = false;
+    enter.hidden = false;
+    exit.hidden = true;
+    recenter.hidden = true;
+    setStatus('Normal view');
+  });
+}
+
+// ------------------------------------------------------------
+// 10b. Fitting the view to the screen
+//      A phone held upright sees a narrow slice of the room, so the
+//      camera opens up a little and looks further down at the floor.
+// ------------------------------------------------------------
+function fitView() {
+  if (vrActive) { return; }   // the stereo view does its own framing
+  const portrait = window.innerHeight > window.innerWidth;
+  const rig = document.querySelector('#cameraRig');
+  // Upright phones see a narrow slice of the room, so stand a little further
+  // back, open the lens wider and look further down at the floor.
+  view.setAttribute('camera', 'fov', portrait ? 76 : 62);
+  rig.setAttribute('position', { x: portrait ? 0.3 : 0, y: 1.6, z: portrait ? 1.75 : 0.5 });
+  rig.setAttribute('rotation', { x: portrait ? -12 : -5.5, y: 0, z: 0 });
+}
+
+// ------------------------------------------------------------
+// 10c. Shadows
+//      One shadow-casting light (the window key light) with soft shadow
+//      maps. Only the pieces that matter cast shadows and the room
+//      surfaces only receive them, so the walls never block the daylight
+//      and the phone is not asked to draw shadows twice.
+// ------------------------------------------------------------
+function setupShadows() {
+  const renderer = scene.renderer;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const casters = ['sofa', 'chair', 'table', 'plant', 'sideboard', 'lamp'];
+  casters.forEach(function (id) {
+    const root = document.getElementById(id);
+    if (!root) { return; }
+    root.querySelectorAll('a-box, a-cylinder, a-cone, a-sphere').forEach(function (part) {
+      if (part.classList.contains('contactShadow')) { return; }
+      part.setAttribute('shadow', { cast: true, receive: true });
+    });
+  });
+  ['floor', 'backWall', 'leftWall', 'rightWall', 'ceiling'].forEach(function (id) {
+    const el = document.getElementById(id);
+    if (el) { el.setAttribute('shadow', { cast: false, receive: true }); }
+  });
+
+  // Materials compiled before the shadow map existed have to be rebuilt once.
+  scene.object3D.traverse(function (object) {
+    if (!object.material) { return; }
+    const materials = Array.isArray(object.material) ? object.material : [object.material];
+    materials.forEach(function (material) { material.needsUpdate = true; });
+  });
+}
+
+// ------------------------------------------------------------
+// 11. Start
+// ------------------------------------------------------------
+function start() {
+  weaveTexture = buildTexture('weaveFine', 6, 6);
+  grainTexture = buildTexture('grain', 2, 2);
+  buildUI();
+  applyAll();
+  setupShadows();
+  loadDesign();            // brings back a saved design if the browser has one
+  fitView();
+  window.addEventListener('resize', fitView);
+  setupPointerControls();
+  setupVRControls();
+}
+
+if (scene.hasLoaded) { start(); } else { scene.addEventListener('loaded', start); }
+</script>
+</body>
+</html>
